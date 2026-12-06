@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#173b32">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Gestion Rayonnage</title>
+<style>
+:root{font-family:Arial,sans-serif;color:#18231f;background:#f3f6f4}
+*{box-sizing:border-box}body{margin:0}header{background:#173b32;color:white;padding:20px 16px}
+header h1{margin:0;font-size:23px}header p{margin:6px 0 0;color:#d5e5de;font-size:13px}
+main{max-width:760px;margin:auto;padding:14px}.panel{background:white;border-radius:14px;padding:16px;margin:0 0 14px;box-shadow:0 2px 10px #10251b12}
+h2{font-size:17px;margin:0 0 13px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label{display:block;font-size:13px;font-weight:bold;margin:10px 0 5px}
+input{width:100%;padding:12px;border:1px solid #cbd6d0;border-radius:9px;font-size:16px;background:#fff}
+button{border:0;border-radius:9px;padding:12px 14px;font-size:15px;font-weight:bold;background:#176b52;color:white;cursor:pointer}
+button.secondary{background:#e8efeb;color:#173b32}button.danger{background:#a33b36}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions button{flex:1}
+#video{width:100%;border-radius:10px;background:#111;display:none;margin-top:10px;max-height:280px;object-fit:cover}
+.note{font-size:12px;color:#63736b;line-height:1.45}.status{padding:10px;border-radius:8px;background:#edf4f0;margin-top:10px;font-size:13px}
+.item{border:1px solid #e1e9e4;border-radius:10px;padding:12px;margin-top:9px}
+.item strong{display:block}.item small{display:block;color:#63736b;margin-top:5px;word-break:break-word}
+.item .actions{margin-top:8px}.item button{font-size:12px;padding:8px}
+.topline{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#count{font-size:12px;background:#e8efeb;border-radius:20px;padding:6px 9px}
+@media(max-width:480px){.grid{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header><h1>Gestion Rayonnage</h1><p>Inventaire personnel • Scan code-barres • Emplacement</p></header>
+<main>
+<section class="panel">
+<h2>Scanner un produit</h2>
+<label for="barcode">Code-barres (EAN / UPC)</label>
+<input id="barcode" inputmode="numeric" placeholder="Scannez ou saisissez le code">
+<div class="actions">
+<button id="scanBtn">📷 Scanner avec caméra</button>
+<button class="secondary" id="lookupBtn">Rechercher le produit</button>
+</div>
+<video id="video" playsinline></video>
+<div id="status" class="status">Prêt. Scannez un code-barres ou saisissez-le manuellement.</div>
+<p class="note">Le nom est recherché dans Open Food Facts. La base ne contient pas tous les produits et la connexion Internet est nécessaire pour la recherche automatique.</p>
+</section>
+
+<section class="panel">
+<h2>Fiche produit et emplacement</h2>
+<label for="name">Nom du produit</label><input id="name" placeholder="Nom du produit">
+<label for="brand">Marque</label><input id="brand" placeholder="Marque (facultatif)">
+<div class="grid">
+<div><label for="rayon">Rayon</label><input id="rayon" placeholder="A"></div>
+<div><label for="etagere">Étagère</label><input id="etagere" placeholder="02"></div>
+<div><label for="niveau">Niveau</label><input id="niveau" placeholder="03"></div>
+<div><label for="place">Emplacement</label><input id="place" placeholder="05"></div>
+</div>
+<div class="actions">
+<button id="saveBtn">Enregistrer le produit</button>
+<button class="secondary" id="clearBtn">Effacer</button>
+</div>
+<div class="note">Les produits et leurs emplacements sont conservés sur ce téléphone. Faites régulièrement une exportation de sauvegarde.</div>
+</section>
+
+<section class="panel">
+<div class="topline"><h2>Mes produits enregistrés</h2><span id="count">0 produit</span></div>
+<label for="filter">Rechercher par nom, code ou emplacement</label><input id="filter" placeholder="Recherche...">
+<div class="actions">
+<button class="secondary" id="exportBtn">Exporter CSV</button>
+<button class="secondary" id="backupBtn">Sauvegarder JSON</button>
+<button class="secondary" id="importBtn">Importer JSON</button>
+<input type="file" id="fileInput" accept="application/json" hidden>
+</div>
+<div id="list"></div>
+</section>
+<footer class="note">Application personnelle • Données stockées localement sur l'appareil. Pour utiliser la caméra, ouvrez l'application depuis une adresse HTTPS dans Chrome Android.</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let products=JSON.parse(localStorage.getItem('rayonnage_products')||'[]');
+let stream=null, detector=null, scanning=false;
+const saveLocal=()=>localStorage.setItem('rayonnage_products',JSON.stringify(products));
+const setStatus=(s)=>$('status').textContent=s;
+const loc=p=>['Rayon '+(p.rayon||'—'),'Étagère '+(p.etagere||'—'),'Niveau '+(p.niveau||'—'),'Emplacement '+(p.place||'—')].join(' · ');
+async function lookup(){
+ const code=$('barcode').value.trim(); if(!code){setStatus('Veuillez saisir ou scanner un code-barres.');return}
+ setStatus('Recherche du produit en cours…');
+ try{
+  const r=await fetch('https://world.openfoodfacts.org/api/v2/product/'+encodeURIComponent(code)+'.json?fields=product_name,product_name_fr,brands');
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  const d=await r.json();
+  if(d.status===1 && d.product){
+   $('name').value=d.product.product_name_fr||d.product.product_name||'';
+   $('brand').value=d.product.brands||'';
+   setStatus($('name').value?'Produit trouvé. Vérifiez le nom puis indiquez son emplacement.':'Produit trouvé sans nom disponible. Saisissez-le manuellement.');
+  }else{setStatus('Produit absent de la base. Saisissez son nom manuellement, puis enregistrez-le.')}
+ }catch(e){setStatus('Recherche impossible. Vérifiez Internet ou saisissez le nom manuellement.')}
+}
+function render(){
+ const q=$('filter').value.toLowerCase();
+ const rows=products.filter(p=>(p.name+' '+p.code+' '+p.brand+' '+loc(p)).toLowerCase().includes(q));
+ $('count').textContent=products.length+' produit(s)';
+ $('list').innerHTML='';
+ if(!rows.length){$('list').innerHTML='<p class="note">Aucun produit trouvé.</p>';return}
+ rows.forEach(p=>{
+  const el=document.createElement('div');el.className='item';
+  const title=document.createElement('strong');title.textContent=p.name||'Produit sans nom';
+  const meta=document.createElement('small');meta.textContent=(p.brand?p.brand+' • ':'')+'Code: '+p.code+' • '+loc(p);
+  const actions=document.createElement('div');actions.className='actions';
+  const edit=document.createElement('button');edit.className='secondary';edit.textContent='Modifier';edit.onclick=()=>loadProduct(p.id);
+  const del=document.createElement('button');del.className='danger';del.textContent='Supprimer';del.onclick=()=>{if(confirm('Supprimer ce produit ?')){products=products.filter(x=>x.id!==p.id);saveLocal();render()}};
+  actions.append(edit,del);el.append(title,meta,actions);$('list').append(el);
+ });
+}
+function loadProduct(id){
+ const p=products.find(x=>x.id===id);if(!p)return;
+ $('barcode').value=p.code;$('name').value=p.name;$('brand').value=p.brand;
+ $('rayon').value=p.rayon;$('etagere').value=p.etagere;$('niveau').value=p.niveau;$('place').value=p.place;
+ $('saveBtn').dataset.edit=id;window.scrollTo({top:0,behavior:'smooth'});
+}
+$('lookupBtn').onclick=lookup;
+$('barcode').addEventListener('change',lookup);
+$('saveBtn').onclick=()=>{
+ const code=$('barcode').value.trim(),name=$('name').value.trim();
+ if(!code||!name){setStatus('Le code-barres et le nom du produit sont obligatoires.');return}
+ const id=$('saveBtn').dataset.edit||String(Date.now());
+ const p={id,code,name,brand:$('brand').value.trim(),rayon:$('rayon').value.trim(),etagere:$('etagere').value.trim(),niveau:$('niveau').value.trim(),place:$('place').value.trim()};
+ const i=products.findIndex(x=>x.id===id);if(i>=0)products[i]=p;else products.push(p);
+ saveLocal();delete $('saveBtn').dataset.edit;render();setStatus('Produit enregistré avec succès.');
+};
+$('clearBtn').onclick=()=>{['barcode','name','brand','rayon','etagere','niveau','place'].forEach(x=>$(x).value='');delete $('saveBtn').dataset.edit;setStatus('Fiche effacée.')};
+$('filter').oninput=render;
+$('exportBtn').onclick=()=>{
+ const cols=['code','name','brand','rayon','etagere','niveau','place'];
+ const csv=[cols.join(';'),...products.map(p=>cols.map(k=>'"'+String(p[k]||'').replaceAll('"','""')+'"').join(';'))].join('\n');
+ download(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}),'gestion-rayonnage.csv');
+};
+$('backupBtn').onclick=()=>download(new Blob([JSON.stringify(products,null,2)],{type:'application/json'}),'rayonnage-backup.json');
+$('importBtn').onclick=()=>$('fileInput').click();
+$('fileInput').onchange=async e=>{try{const a=JSON.parse(await e.target.files[0].text());if(!Array.isArray(a))throw 0;products=a;saveLocal();render();setStatus('Sauvegarde importée.')}catch(_){setStatus('Fichier JSON invalide.')}};
+function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();URL.revokeObjectURL(a.href)}
+$('scanBtn').onclick=async()=>{
+ if(scanning){stopScan();return}
+ if(!('BarcodeDetector'in window)){setStatus('Scanner caméra non pris en charge par ce navigateur. Utilisez la saisie manuelle ou Chrome Android récent.');return}
+ try{
+  detector=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','itf']});
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+  $('video').srcObject=stream;$('video').style.display='block';await $('video').play();scanning=true;$('scanBtn').textContent='Arrêter le scan';setStatus('Placez le code-barres devant la caméra.');
+  const tick=async()=>{if(!scanning)return;try{const codes=await detector.detect($('video'));if(codes.length){$('barcode').value=codes[0].rawValue;stopScan();await lookup();return}}catch(e){}requestAnimationFrame(tick)};tick();
+ }catch(e){setStatus('Accès caméra refusé ou indisponible. Autorisez la caméra dans Chrome.')}
+};
+function stopScan(){scanning=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('video').style.display='none';$('scanBtn').textContent='📷 Scanner avec caméra'}
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+render();
+</script>
+</body></html>
